@@ -14,7 +14,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Horizontally paged home screens. Dragging right past the first page drives the Google feed. */
+/** Horizontally paged home screens. Dragging right past the first page drives the feed. */
 class Workspace(context: Context, attrs: AttributeSet? = null) : ViewGroup(context, attrs) {
     private val config = ViewConfiguration.get(context)
     private val slop = config.scaledTouchSlop
@@ -28,7 +28,7 @@ class Workspace(context: Context, attrs: AttributeSet? = null) : ViewGroup(conte
     private var feedDragging = false
     private var feedDistance = 0f
 
-    var feed: FeedClient? = null
+    var feed: FeedOverlay? = null
     var feedEnabled = false
     var onPositionChanged: ((Float) -> Unit)? = null
     var dragInProgress: () -> Boolean = { false }

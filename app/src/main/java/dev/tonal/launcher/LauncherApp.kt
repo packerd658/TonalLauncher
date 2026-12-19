@@ -12,11 +12,13 @@ class LauncherApp : Application() {
     lateinit var icons: IconProvider
     lateinit var model: LauncherModel
     lateinit var ha: HomeAssistant
+    lateinit var news: NewsRepository
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(PreferenceManager.getDefaultSharedPreferences(this))
         ha = HomeAssistant(prefs)
+        news = NewsRepository(this, prefs)
         apps = AppRepository(this, prefs)
         icons = IconProvider(this, prefs)
         model = LauncherModel(this)
@@ -36,6 +38,13 @@ class Prefs(val sp: SharedPreferences) {
     val rows get() = sp.getString(ROWS, "6")!!.toInt()
     val searchBar get() = sp.getBoolean(SEARCH_BAR, true)
     val feedEnabled get() = sp.getBoolean(FEED, true)
+
+    /** The Google app's own feed instead of Tonal's. It only attaches to debuggable launchers. */
+    val googleFeed get() = sp.getBoolean(FEED_GOOGLE, false)
+    val newsTopics: Set<String> get() = sp.getStringSet(NEWS_TOPICS, null) ?: NewsCatalog.defaults
+    val newsQueries get() = sp.getString(NEWS_QUERIES, "").orEmpty()
+    val newsSites get() = sp.getString(NEWS_SITES, "").orEmpty()
+    val newsHiddenSources: Set<String> get() = sp.getStringSet(NEWS_HIDDEN, null) ?: emptySet()
     val haLocal get() = sp.getString(HA_LOCAL, "").orEmpty()
     val haRemote get() = sp.getString(HA_REMOTE, "").orEmpty()
     val haToken get() = sp.getString(HA_TOKEN, "").orEmpty()
@@ -48,7 +57,15 @@ class Prefs(val sp: SharedPreferences) {
     /** Empty means use the first weather entity Home Assistant has. */
     val haWeatherEntity get() = sp.getString(HA_WEATHER_ENTITY, "").orEmpty()
 
+    /** An entity (switch, button, input_button, script) or MAC address to wake; empty hides the PC card. */
+    val haPc get() = sp.getString(HA_PC, "").orEmpty()
+    val haPcName get() = sp.getString(HA_PC_NAME, "").orEmpty()
+    val haPcStatus get() = sp.getString(HA_PC_STATUS, "").orEmpty()
+
     companion object {
+        const val HA_PC = "ha_pc"
+        const val HA_PC_NAME = "ha_pc_name"
+        const val HA_PC_STATUS = "ha_pc_status"
         const val HA_WEATHER_ENTITY = "ha_weather_entity"
         const val HA_HIDDEN = "ha_hidden"
         const val HA_WEATHER = "ha_weather"
@@ -62,6 +79,11 @@ class Prefs(val sp: SharedPreferences) {
         const val ROWS = "rows"
         const val SEARCH_BAR = "search_bar"
         const val FEED = "feed"
+        const val FEED_GOOGLE = "feed_google"
+        const val NEWS_TOPICS = "news_topics"
+        const val NEWS_QUERIES = "news_queries"
+        const val NEWS_SITES = "news_sites"
+        const val NEWS_HIDDEN = "news_hidden"
         const val USAGE = "usage"
     }
 }

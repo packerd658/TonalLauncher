@@ -92,6 +92,20 @@ class HomeAssistantTest {
     }
 
     @Test
+    fun wakeTargetsMapToTheRightService() {
+        val mac = HomeAssistant.wakeCall("aa-bb-cc-dd-ee-0f")!!
+        assertEquals("/api/services/wake_on_lan/send_magic_packet", mac.first)
+        assertEquals("AA:BB:CC:DD:EE:0F", mac.second.getString("mac"))
+        assertEquals("/api/services/switch/turn_on", HomeAssistant.wakeCall("switch.gaming_pc")!!.first)
+        assertEquals("/api/services/button/press", HomeAssistant.wakeCall(" button.wake_pc ")!!.first)
+        assertEquals("button.wake_pc", HomeAssistant.wakeCall("button.wake_pc")!!.second.getString("entity_id"))
+        assertEquals("/api/services/script/turn_on", HomeAssistant.wakeCall("script.wake_desktop")!!.first)
+        assertNull(HomeAssistant.wakeCall(""))
+        assertNull(HomeAssistant.wakeCall("light.desk"))
+        assertNull(HomeAssistant.wakeCall("switch"))
+    }
+
+    @Test
     fun shortcutKeysRoundTrip() {
         val key = ShortcutKey("com.google.android.apps.maps", "route:home|work", 0)
         assertEquals(key, ShortcutKey.parse(key.toString()))

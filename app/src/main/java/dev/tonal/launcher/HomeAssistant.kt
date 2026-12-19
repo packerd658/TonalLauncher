@@ -102,6 +102,20 @@ class HomeAssistant(private val prefs: Prefs) {
     fun turnOff(ids: List<String>, callback: ((Result<Unit>) -> Unit)? = null) =
         callService("turn_off", JSONObject().put("entity_id", JSONArray(ids)), callback)
 
+    /** Wakes the configured PC: presses or turns on its entity, or sends a magic packet to its MAC. */
+    fun wakePc(callback: (Result<Unit>) -> Unit) = async(callback) {
+        val (path, body) = wakeCall(prefs.haPc) ?: throw IllegalArgumentException("not a wake target")
+        request("POST", path, body.toString())
+        Unit
+    }
+
+    /** The PC's state from its status entity (or its switch), or null when nothing reports it. */
+    fun pcState(callback: (Result<String?>) -> Unit) = async(callback) {
+        val id = prefs.haPcStatus.trim().ifEmpty { prefs.haPc.trim().takeIf { it.startsWith("switch.") } }
+            ?: return@async null
+        JSONObject(request("GET", "/api/states/$id")).optString("state").ifEmpty { null }
+    }
+
     private fun callService(service: String, data: JSONObject, callback: ((Result<Unit>) -> Unit)?) = async(callback) {
         request("POST", "/api/services/light/$service", data.toString())
         Unit
@@ -211,6 +225,27 @@ class HomeAssistant(private val prefs: Prefs) {
                     )
                 }
                 .sortedBy { it.name.lowercase() }
+        }
+
+        private val MAC = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+
+        /** The service call that wakes [target], an entity id or a MAC address, as (path, body). */
+        fun wakeCall(target: String): Pair<String, JSONObject>? {
+            val t = target.trim()
+            if (MAC.matches(t)) {
+                // Needs `wake_on_lan:` in the Home Assistant configuration.
+                return "/api/services/wake_on_lan/send_magic_packet" to
+                    JSONObject().put("mac", t.replace('-', ':').uppercase())
+            }
+            val service = when (t.substringBefore('.')) {
+                "button" -> "button/press"
+                "input_button" -> "input_button/press"
+                "script" -> "script/turn_on"
+                "switch" -> "switch/turn_on"
+                else -> return null
+            }
+            if (!t.contains('.')) return null
+            return "/api/services/$service" to JSONObject().put("entity_id", t)
         }
 
         fun parseWeather(o: JSONObject): Weather {

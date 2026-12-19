@@ -58,7 +58,8 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var drag: DragController
     private lateinit var widgetHost: LauncherWidgetHost
     private lateinit var widgetManager: AppWidgetManager
-    private lateinit var feed: FeedClient
+    private lateinit var googleFeed: FeedClient
+    private lateinit var newsFeed: NewsFeed
     private lateinit var dock: CellLayout
     private val widgetViews = HashMap<Int, LauncherWidgetView>()
     private var prefsDirty = false
@@ -71,7 +72,8 @@ class LauncherActivity : AppCompatActivity() {
     private var boundRevision = -1
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key != Prefs.USAGE) prefsDirty = true
+        // The news page reads its own settings when it's shown, so they don't need the home screen rebuilt.
+        if (key != Prefs.USAGE && key?.startsWith("news_") != true) prefsDirty = true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,16 +88,15 @@ class LauncherActivity : AppCompatActivity() {
         buildViews()
         setContentView(root)
 
-        feed = FeedClient(this, ::onFeedScroll) {}
-        workspace.feed = feed
-        workspace.feedEnabled = app.prefs.feedEnabled
-        if (app.prefs.feedEnabled) feed.connect()
+        googleFeed = FeedClient(this, ::onFeedScroll) {}
+        applyFeedPrefs()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
                     root.hasTransient -> root.dismissTop()
                     drawer.isOpen -> drawer.close()
+                    newsFeed.isOpen -> newsFeed.close()
                     else -> workspace.snapTo(0)
                 }
             }
@@ -115,24 +116,24 @@ class LauncherActivity : AppCompatActivity() {
         super.onDestroy()
         app.prefs.sp.unregisterOnSharedPreferenceChangeListener(prefsListener)
         app.apps.onChanged = null
-        feed.disconnect()
+        googleFeed.disconnect()
     }
 
     override fun onStart() {
         super.onStart()
         widgetHost.startListening()
-        feed.setStarted(true)
+        googleFeed.setStarted(true)
     }
 
     override fun onStop() {
         super.onStop()
         widgetHost.stopListening()
-        feed.setStarted(false)
+        googleFeed.setStarted(false)
     }
 
     override fun onResume() {
         super.onResume()
-        feed.setResumed(true)
+        googleFeed.setResumed(true)
         if (prefsDirty) {
             prefsDirty = false
             applyPrefs()
@@ -141,6 +142,7 @@ class LauncherActivity : AppCompatActivity() {
             bindAll()
         }
         refreshWeather(force = false)
+        newsFeed.onReturn()
     }
 
     private fun refreshWeather(force: Boolean) {
@@ -187,17 +189,17 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        feed.setResumed(false)
+        googleFeed.setResumed(false)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        feed.onWindowAttached()
+        googleFeed.onWindowAttached()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        feed.onWindowDetached(isChangingConfigurations)
+        googleFeed.onWindowDetached(isChangingConfigurations)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -206,7 +208,7 @@ class LauncherActivity : AppCompatActivity() {
         val wasOnTop = !root.hasTransient && !drawer.isOpen
         root.dismissAll()
         drawer.close()
-        feed.close()
+        workspace.feed?.close()
         if (wasOnTop) workspace.snapTo(0)
     }
 
@@ -218,10 +220,18 @@ class LauncherActivity : AppCompatActivity() {
         searchPill.visibility = if (app.prefs.searchBar) View.VISIBLE else View.GONE
         lightsButton.visibility = if (app.ha.isConfigured) View.VISIBLE else View.GONE
         refreshWeather(force = true)
-        workspace.feedEnabled = app.prefs.feedEnabled
-        if (app.prefs.feedEnabled) feed.connect() else feed.disconnect()
+        applyFeedPrefs()
         drawer.setColumns(app.prefs.columns)
         bindAll()
+    }
+
+    private fun applyFeedPrefs() {
+        val enabled = app.prefs.feedEnabled
+        val google = enabled && app.prefs.googleFeed
+        workspace.feedEnabled = enabled
+        workspace.feed = if (google) googleFeed else newsFeed
+        if (google) googleFeed.connect() else googleFeed.disconnect()
+        if (google || !enabled) newsFeed.reset()
     }
 
     // region View construction
@@ -276,14 +286,14 @@ class LauncherActivity : AppCompatActivity() {
             }
             onProgress = { progress ->
                 homeContent.alpha = 1f - progress
-                val light = progress > 0.5f && resources.configuration.uiMode and
-                    android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES
-                WindowCompat.getInsetsController(window, this).apply {
-                    isAppearanceLightStatusBars = light
-                    isAppearanceLightNavigationBars = light
-                }
+                setBarsOverSurface(progress > 0.5f)
             }
             setColumns(app.prefs.columns)
+        }
+
+        newsFeed = NewsFeed(this) { progress ->
+            onFeedScroll(progress)
+            setBarsOverSurface(progress > 0.5f)
         }
 
         dropRemove = dropTargetLabel(R.string.remove, R.drawable.ic_close)
@@ -298,6 +308,7 @@ class LauncherActivity : AppCompatActivity() {
 
         val match = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root.addView(home, match)
+        root.addView(newsFeed, FrameLayout.LayoutParams(match))
         root.addView(dropBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 96.dp))
         root.addView(drawer, FrameLayout.LayoutParams(match))
 
@@ -308,10 +319,21 @@ class LauncherActivity : AppCompatActivity() {
             dropBar.setPadding(0, bars.top, 0, 0)
             (dropBar.layoutParams as FrameLayout.LayoutParams).height = bars.top + 64.dp
             drawer.applyInsets(bars.top, bars.bottom, ime.bottom)
+            newsFeed.applyInsets(bars.top, bars.bottom)
             insets
         }
 
         root.post { bindAll() }
+    }
+
+    /** Dark bar icons when a light page covers the wallpaper. */
+    private fun setBarsOverSurface(covered: Boolean) {
+        val light = covered && resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
     }
 
     private fun buildSearchPill(): LinearLayout {

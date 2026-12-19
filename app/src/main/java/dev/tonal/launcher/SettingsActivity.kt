@@ -23,12 +23,19 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceGroup
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.R as MaterialR
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class SettingsActivity : AppCompatActivity() {
+    companion object {
+        /** Extra naming the setting to scroll to on open. */
+        const val SCROLL_TO = "scroll_to"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -53,6 +60,8 @@ class SettingsActivity : AppCompatActivity() {
         private lateinit var iconPack: RowPreference
         private lateinit var grid: RowPreference
         private lateinit var feedStatus: RowPreference
+        private lateinit var newsTopics: RowPreference
+        private lateinit var newsRows: List<Preference>
         private lateinit var haTest: RowPreference
         private lateinit var haChoose: RowPreference
 
@@ -67,7 +76,7 @@ class SettingsActivity : AppCompatActivity() {
                     preview.refresh()
                     updateSummaries()
                 }
-                Prefs.FEED -> updateFeedStatus()
+                Prefs.FEED, Prefs.FEED_GOOGLE -> updateFeedStatus()
                 Prefs.HA_LOCAL, Prefs.HA_REMOTE, Prefs.HA_TOKEN -> {
                     haTest.setSummary(R.string.pref_ha_test_idle)
                     haTest.setIconTint(R.drawable.ic_lightbulb, MaterialColors.getColor(requireContext(), androidx.appcompat.R.attr.colorPrimary, Color.BLUE))
@@ -157,6 +166,39 @@ class SettingsActivity : AppCompatActivity() {
                 setSummary(R.string.pref_feed_summary_on)
                 setDefaultValue(true)
             })
+            newsTopics = RowPreference(context, R.drawable.ic_category).apply {
+                setTitle(R.string.pref_news_topics)
+                setOnPreferenceClickListener {
+                    pickTopics()
+                    true
+                }
+            }
+            newsRows = listOf(
+                newsTopics,
+                textRow(
+                    context, Prefs.NEWS_QUERIES, R.string.pref_news_queries, R.drawable.ic_search,
+                    getString(R.string.pref_news_queries_hint), R.string.pref_news_queries_help, R.string.pref_news_queries_empty,
+                ),
+                textRow(
+                    context, Prefs.NEWS_SITES, R.string.pref_news_sites, R.drawable.ic_public,
+                    "example.com", R.string.pref_news_sites_help, R.string.pref_news_sites_empty,
+                ),
+                RowPreference(context, R.drawable.ic_delete).apply {
+                    setTitle(R.string.pref_news_reset)
+                    setSummary(R.string.pref_news_reset_summary)
+                    setOnPreferenceClickListener {
+                        confirmNewsReset()
+                        true
+                    }
+                },
+            )
+            newsRows.forEach { feed.addPreference(it) }
+            feed.addPreference(RowSwitch(context, R.drawable.ic_info).apply {
+                key = Prefs.FEED_GOOGLE
+                setTitle(R.string.pref_feed_google)
+                setSummary(R.string.pref_feed_google_summary)
+                setDefaultValue(false)
+            })
             feedStatus = RowPreference(context).apply {
                 setTitle(R.string.pref_feed_status)
                 isSelectable = false
@@ -207,6 +249,9 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
             homeAssistant.addPreference(haChoose)
+            homeAssistant.addPreference(textRow(context, Prefs.HA_PC, R.string.pref_pc, R.drawable.ic_power, "switch.pc_wake", R.string.pref_pc_help, R.string.pref_not_set))
+            homeAssistant.addPreference(textRow(context, Prefs.HA_PC_NAME, R.string.pref_pc_name, R.drawable.ic_computer, "Gaming PC", null, R.string.pc_default_name))
+            homeAssistant.addPreference(textRow(context, Prefs.HA_PC_STATUS, R.string.pref_pc_status, R.drawable.ic_check_circle, "binary_sensor.pc", R.string.pref_pc_status_help, R.string.pref_optional))
             homeAssistant.addPreference(RowSwitch(context, R.drawable.ic_weather_partly).apply {
                 key = Prefs.HA_WEATHER
                 setTitle(R.string.pref_ha_weather)
@@ -259,6 +304,17 @@ class SettingsActivity : AppCompatActivity() {
             updateFeedStatus()
             updateSummaries()
             preview.refresh()
+            // Only now is it settled which rows are visible, and so where each one is.
+            requireActivity().intent.run {
+                getStringExtra(SCROLL_TO)?.let { key -> listView.post { if (isAdded) scrollToSection(key) } }
+                removeExtra(SCROLL_TO)
+            }
+        }
+
+        /** Puts the section that holds [key] at the top of the screen, starting from its header. */
+        private fun scrollToSection(key: String) {
+            val position = (listView.adapter as? PreferenceGroup.PreferencePositionCallback)?.getPreferenceAdapterPosition(key) ?: return
+            if (position > 0) (listView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(position - 1, 0)
         }
 
         override fun onPause() {
@@ -268,6 +324,8 @@ class SettingsActivity : AppCompatActivity() {
 
         private fun updateSummaries() {
             val prefs = app.prefs
+            newsTopics.summary = NewsCatalog.topics.filter { it.id in prefs.newsTopics }.joinToString { getString(it.label) }
+                .ifEmpty { getString(R.string.pref_pack_none) }
             grid.summary = getString(R.string.pref_grid_summary, prefs.columns, prefs.rows)
             val pack = prefs.iconPack
             iconPack.summary = if (pack.isEmpty()) {
@@ -279,7 +337,10 @@ class SettingsActivity : AppCompatActivity() {
 
         private fun updateFeedStatus() {
             val context = requireContext()
-            val connected = app.prefs.feedEnabled && FeedClient.isAttached
+            val google = app.prefs.feedEnabled && app.prefs.googleFeed
+            feedStatus.isVisible = google
+            newsRows.forEach { it.isVisible = app.prefs.feedEnabled && !google }
+            val connected = google && FeedClient.isAttached
             val color = MaterialColors.getColor(
                 context, if (connected) androidx.appcompat.R.attr.colorPrimary else androidx.appcompat.R.attr.colorError, Color.RED,
             )
@@ -307,6 +368,21 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 summaryProvider = Preference.SummaryProvider<EditTextPreference> { p ->
                     p.text?.takeIf { it.isNotBlank() } ?: getString(R.string.pref_not_set)
+                }
+            }
+
+        private fun textRow(context: Context, prefKey: String, title: Int, icon: Int, hint: String, help: Int?, empty: Int) =
+            RowEditText(context, icon).apply {
+                key = prefKey
+                setTitle(title)
+                help?.let { setDialogMessage(it) }
+                setOnBindEditTextListener {
+                    it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    it.hint = hint
+                    it.setSingleLine()
+                }
+                summaryProvider = Preference.SummaryProvider<EditTextPreference> { p ->
+                    p.text?.takeIf { it.isNotBlank() } ?: getString(empty)
                 }
             }
 
@@ -365,6 +441,29 @@ class SettingsActivity : AppCompatActivity() {
 
         private fun updateChooseSummary(shown: Int, total: Int) {
             haChoose.summary = getString(R.string.pref_ha_choose_summary, shown, total)
+        }
+
+        private fun pickTopics() {
+            val topics = NewsCatalog.topics
+            val checked = BooleanArray(topics.size) { topics[it].id in app.prefs.newsTopics }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.pref_news_topics)
+                .setMultiChoiceItems(topics.map { getString(it.label) }.toTypedArray(), checked) { _, which, on -> checked[which] = on }
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    app.prefs.sp.edit { putStringSet(Prefs.NEWS_TOPICS, topics.indices.filter { checked[it] }.map { topics[it].id }.toSet()) }
+                    updateSummaries()
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+
+        private fun confirmNewsReset() {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.pref_news_reset)
+                .setMessage(R.string.pref_news_reset_confirm)
+                .setPositiveButton(R.string.pref_news_reset_do) { _, _ -> app.news.resetTaste() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
         }
 
         private fun pickGrid() {

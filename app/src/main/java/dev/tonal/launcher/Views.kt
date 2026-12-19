@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.view.ContextThemeWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -181,8 +182,13 @@ class PageIndicator(context: Context, attrs: AttributeSet? = null) : View(contex
 class LauncherWidgetHost(context: Context, id: Int) : AppWidgetHost(context, id) {
     var onLongPress: ((LauncherWidgetView) -> Unit)? = null
 
+    /**
+     * Widgets get a plain (non-AppCompat) context. RemoteViews inflate with the view's context, and an
+     * AppCompatActivity's inflater swaps ImageView/TextView/etc. for AppCompat subclasses that RemoteViews
+     * refuses to call methods on ("can't use method with RemoteViews"), so any widget with an image failed.
+     */
     override fun onCreateView(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): AppWidgetHostView =
-        LauncherWidgetView(context, this)
+        LauncherWidgetView(ContextThemeWrapper(context.applicationContext, context.theme), this)
 }
 
 /** Widgets swallow touches, so long press has to be spotted while intercepting rather than via a listener. */

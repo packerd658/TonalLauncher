@@ -130,6 +130,40 @@ class LauncherActivityTest {
     }
 
     @Test
+    fun swipeRightOpensTheFeedAndBackOrASwipeClosesIt() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<LauncherApp>()
+        // No topics, so the page has nothing to download.
+        app.prefs.sp.edit().putStringSet(Prefs.NEWS_TOPICS, emptySet()).commit()
+        val activity = launch().get()
+        val root = dragLayer(activity)
+        val feed = find<NewsFeed>(root).single()
+        fun swipe(from: Float, to: Float) {
+            // The window lays itself out again at its own size whenever views change.
+            layout(activity)
+            touch(root, MotionEvent.ACTION_DOWN, from, 1200f)
+            for (i in 1..5) touch(root, MotionEvent.ACTION_MOVE, from + (to - from) * i / 5, 1200f)
+            touch(root, MotionEvent.ACTION_UP, to, 1200f)
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        }
+
+        swipe(100f, 1000f)
+        assertTrue(feed.isOpen)
+        assertEquals(1f, feed.progress, 0.01f)
+        assertEquals(0f, feed.translationX, 1f)
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertFalse(feed.isOpen)
+        assertEquals(View.INVISIBLE, feed.visibility)
+
+        swipe(100f, 1000f)
+        assertTrue(feed.isOpen)
+        swipe(1000f, 100f)
+        assertFalse(feed.isOpen)
+        assertEquals(0f, feed.progress, 0.01f)
+    }
+
+    @Test
     fun settingsScreenOpens() {
         val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idle()

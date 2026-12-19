@@ -29,7 +29,7 @@ class FeedClient(
     private val activity: Activity,
     private val onScrollChanged: (Float) -> Unit,
     private val onStatusChanged: () -> Unit,
-) {
+) : FeedOverlay {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: IBinder? = null
     private var bound = false
@@ -37,7 +37,7 @@ class FeedClient(
     private var activityState = 0
     private var serviceVersion = 1
 
-    var attached = false
+    override var attached = false
         private set
 
     val installed get() = resolve(activity) != null
@@ -171,10 +171,10 @@ class FeedClient(
         sendActivityState()
     }
 
-    fun startScroll() = oneway(START_SCROLL) {}
-    fun onScroll(progress: Float) = oneway(ON_SCROLL) { writeFloat(progress) }
-    fun endScroll() = oneway(END_SCROLL) {}
-    fun close() = oneway(CLOSE_OVERLAY) { writeInt(1) }
+    override fun startScroll() = oneway(START_SCROLL) {}
+    override fun onScroll(progress: Float) = oneway(ON_SCROLL) { writeFloat(progress) }
+    override fun endScroll() = oneway(END_SCROLL) {}
+    override fun close() = oneway(CLOSE_OVERLAY) { writeInt(1) }
 
     private fun sendAttach() {
         if (overlay == null || !windowAttached) return

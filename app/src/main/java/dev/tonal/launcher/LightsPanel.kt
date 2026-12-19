@@ -65,7 +65,7 @@ class LightsPanel(private val context: Context) {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(context).apply {
-                    setText(R.string.lights)
+                    setText(R.string.ha_panel_title)
                     textSize = 24f
                     setTextColor(onSurface)
                 })
@@ -84,6 +84,11 @@ class LightsPanel(private val context: Context) {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, 32.dp)
             addView(header)
+            buildPcCard()?.let {
+                addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(16.dp, 4.dp, 16.dp, 8.dp)
+                })
+            }
             addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         dialog.setContentView(NestedScrollView(context).apply { addView(body) })
@@ -103,6 +108,80 @@ class LightsPanel(private val context: Context) {
         ha.lights { result ->
             if (!showing) return@lights
             result.onSuccess { bind(it) }.onFailure { showError(it) }
+        }
+        if (pcStatus != null && !waking) {
+            ha.pcState { result ->
+                if (!showing || waking) return@pcState
+                pcStatus?.text = when (result.getOrNull()) {
+                    "on", "home", "playing", "idle" -> context.getString(R.string.pc_on)
+                    "off", "not_home", "unavailable" -> context.getString(R.string.pc_off)
+                    null -> context.getString(R.string.pc_tap_to_wake)
+                    else -> result.getOrNull()
+                }
+            }
+        }
+    }
+
+    private var pcStatus: TextView? = null
+    private var waking = false
+
+    /** A card for waking the configured PC, or null when no PC is set up. */
+    private fun buildPcCard(): View? {
+        val prefs = context.launcherApp.prefs
+        if (HomeAssistant.wakeCall(prefs.haPc) == null) return null
+        val status = TextView(context).apply {
+            setText(R.string.pc_tap_to_wake)
+            textSize = 14f
+            setTextColor(onSurfaceVariant)
+        }
+        pcStatus = status
+        val wake = MaterialButton(context).apply {
+            setText(R.string.pc_wake)
+            setIconResource(R.drawable.ic_power)
+        }
+        wake.setOnClickListener {
+            waking = true
+            wake.isEnabled = false
+            status.setText(R.string.pc_sending)
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            ha.wakePc { result ->
+                wake.isEnabled = true
+                status.text = result.fold(
+                    { context.getString(R.string.pc_sent) },
+                    { error ->
+                        when ((error as? HaException)?.kind) {
+                            HaException.Kind.UNAUTHORIZED -> context.getString(R.string.lights_unauthorized)
+                            HaException.Kind.UNREACHABLE -> context.getString(R.string.pc_failed)
+                            else -> context.getString(R.string.pc_failed)
+                        }
+                    },
+                )
+                // Leave the result up for a while before the status entity takes over again.
+                handler.postDelayed({ waking = false }, 15_000)
+            }
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(16.dp, 12.dp, 12.dp, 12.dp)
+            background = GradientDrawable().apply {
+                setColor(MaterialColors.getColor(context, MaterialR.attr.colorSurfaceContainerHigh, Color.LTGRAY))
+                cornerRadius = 24.dp.toFloat()
+            }
+            addView(android.widget.ImageView(context).apply {
+                setImageDrawable(context.getDrawable(R.drawable.ic_computer)?.mutate()?.apply { setTint(onSurfaceVariant) })
+            }, LinearLayout.LayoutParams(28.dp, 28.dp))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(16.dp, 0, 8.dp, 0)
+                addView(TextView(context).apply {
+                    text = prefs.haPcName.ifBlank { context.getString(R.string.pc_default_name) }
+                    textSize = 16f
+                    setTextColor(onSurface)
+                })
+                addView(status)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(wake)
         }
     }
 
